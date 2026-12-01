@@ -6,8 +6,10 @@ import path from 'node:path';
 
 export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Next.js (and Vercel) load .env themselves; the standalone server and
+// scripts load it here.
 const envFile = path.join(ROOT_DIR, '.env');
-if (existsSync(envFile) && !process.env.LUCKYSPIN_SKIP_DOTENV) {
+if (!process.env.NEXT_RUNTIME && !process.env.VERCEL && existsSync(envFile) && !process.env.LUCKYSPIN_SKIP_DOTENV) {
   try {
     process.loadEnvFile(envFile); // never overrides variables already set
   } catch (err) {
@@ -59,7 +61,13 @@ export function loadConfig(overrides = {}) {
     dev: (process.env.NODE_ENV || 'development') !== 'production',
     port: int('PORT', 3000, { min: 0, max: 65535 }),
     host: str('HOST', '0.0.0.0'),
-    databaseUrl: str('DATABASE_URL', 'postgres://luckyspin:luckyspin@localhost:5432/luckyspin'),
+    // Vercel Postgres integrations (Neon, Supabase, ...) inject POSTGRES_URL /
+    // DATABASE_URL (pooled) and *_UNPOOLED / *_NON_POOLING (direct).
+    databaseUrl: str('DATABASE_URL', '') || str('POSTGRES_URL', '')
+      || (process.env.VERCEL ? '' : 'postgres://luckyspin:luckyspin@localhost:5432/luckyspin'),
+    migrationUrl: str('DATABASE_URL_UNPOOLED', '') || str('POSTGRES_URL_NON_POOLING', '')
+      || str('DATABASE_URL', '') || str('POSTGRES_URL', '')
+      || (process.env.VERCEL ? '' : 'postgres://luckyspin:luckyspin@localhost:5432/luckyspin'),
     trustProxy: bool('TRUST_PROXY', false),
     cookieSecure: bool('COOKIE_SECURE', process.env.NODE_ENV === 'production'),
     sessionTtlMs: int('SESSION_TTL_HOURS', 168, { min: 1 }) * 3_600_000,

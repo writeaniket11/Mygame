@@ -9,6 +9,68 @@ import { derivePhase } from '@/lib/phase';
 
 const GameContext = createContext(null);
 
+// "ws": WebSocket push from the long-running server. "poll": serverless hosts
+// (Vercel) – the client polls the state endpoint, timed to phase boundaries.
+const TRANSPORT = process.env.NEXT_PUBLIC_LS_TRANSPORT === 'poll' ? 'poll' : 'ws';
+const POLL_MS = 2_000;
+const POLL_FAST_MS = 1_000;
+const POLL_HIDDEN_MS = 10_000;
+
+function nextBoundary(round, serverNow, config) {
+  if (!round) return null;
+  const marks = [round.bettingClosesAt, round.endsAt, round.spinEndsAt];
+  if (round.status === 'SETTLED' && round.settledAt && config) marks.push(round.settledAt + config.resultDisplayMs);
+  return marks.filter((t) => t && t > serverNow).sort((a, b) => a - b)[0] ?? null;
+}
+
+function startPolling({ dispatch, addSample }) {
+  let stopped = false;
+  let timer;
+  let failures = 0;
+  let offset = 0;
+
+  const schedule = (ms) => {
+    clearTimeout(timer);
+    if (!stopped) timer = setTimeout(poll, Math.max(50, ms));
+  };
+
+  async function poll() {
+    if (stopped) return;
+    const t0 = Date.now();
+    try {
+      const snap = await api('/game/state');
+      const t1 = Date.now();
+      offset = snap.serverNow + (t1 - t0) / 2 - t1;
+      addSample(offset, t1 - t0);
+      failures = 0;
+      dispatch({ type: 'CONN', conn: 'open' });
+      dispatch({ type: 'HELLO', msg: snap });
+      if (document.visibilityState === 'hidden') return schedule(POLL_HIDDEN_MS);
+      const serverNow = Date.now() + offset;
+      const busy = snap.round && snap.round.status !== 'OPEN';
+      let delay = busy ? POLL_FAST_MS : POLL_MS;
+      // land a poll just after the next phase boundary so transitions show promptly
+      const boundary = nextBoundary(snap.round, serverNow, snap.config);
+      if (boundary && boundary - serverNow + 120 < delay) delay = boundary - serverNow + 120;
+      schedule(delay);
+    } catch (err) {
+      if (err?.status === 401) return; // api() redirects to the login page
+      failures += 1;
+      dispatch({ type: 'CONN', conn: 'reconnecting' });
+      schedule(Math.min(15_000, 1_000 * 2 ** Math.min(failures, 4)));
+    }
+  }
+
+  const onVisible = () => { if (document.visibilityState === 'visible') schedule(0); };
+  document.addEventListener('visibilitychange', onVisible);
+  poll();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
 const initialState = {
   conn: 'connecting',
   ready: false,
@@ -44,15 +106,21 @@ function reducer(state, action) {
     case 'HELLO': {
       const { me, ...msg } = action.msg;
       const { roundBets, ...user } = me;
+      const settledMine = msg.round && msg.history.find((h) => h.id === msg.round.id)?.mine;
       return {
         ...state,
+        lastResult: settledMine
+          ? { roundId: msg.round.id, winningNumber: msg.round.winningNumber, ...settledMine }
+          : state.lastResult?.roundId === msg.round?.id ? state.lastResult : null,
         ready: true,
         config: msg.config,
         round: msg.round,
         recent: msg.recent,
         history: msg.history,
         me: user,
-        roundBets,
+        // bets are append-only, so merging never resurrects anything – it just
+        // avoids a stale in-flight poll briefly hiding a bet placed just now
+        roundBets: msg.round && msg.round.id === state.roundBetsRoundId ? mergeBets(state.roundBets, roundBets) : roundBets,
         roundBetsRoundId: msg.round?.id ?? null,
         pool: msg.pool,
       };
@@ -134,6 +202,7 @@ export function GameProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    if (TRANSPORT === 'poll') return startPolling({ dispatch, addSample });
     let stopped = false;
     let retry = 0;
     let reconnectTimer;

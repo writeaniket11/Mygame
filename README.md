@@ -37,6 +37,32 @@ Migrations also run automatically when the server starts.
 
 The login page has one-click buttons for these. New accounts can be registered at `/register` and start with 10,000 points. Six **simulated players** (bots, `SIM_BOTS`) bet through the same service as everyone else so the table feels alive; bots cannot sign in.
 
+## Deploying to Vercel
+
+The app runs in two modes from the same code:
+
+| | Self-hosted (`npm start`) | Vercel (serverless) |
+|---|---|---|
+| Round scheduler | Timer-driven engine in the server process | Advanced on demand by `GET /api/game/state`, which every open client polls |
+| Live updates | WebSockets (`/ws`) | Polling, timed to land just after each phase boundary |
+| API | Express → shared handler | Next.js route handler `app/api/[...path]` → same shared handler |
+| Rate limits | In memory | Postgres table, shared by all instances |
+| Simulated players | Checked every second | Checked on each state request |
+
+Vercel functions cannot keep a process running or hold WebSocket connections, hence the differences. The rules are unchanged on Vercel. Every round transition is a conditional, time-gated database update (plus trigger). Any number of concurrent instances can try to advance a round, and each transition still happens exactly once, never early, with one result per round. The database clock stays the single time authority.
+
+**Steps**
+
+1. Import the repository into Vercel (or run `vercel deploy`). `vercel.json` sets the framework and build command.
+2. In the Vercel project, open **Storage → Create Database → Neon (Postgres)** and connect it to the project. This injects `DATABASE_URL` / `DATABASE_URL_UNPOOLED` (or `POSTGRES_URL` / `POSTGRES_URL_NON_POOLING`). Any Postgres 14+ works; set those variables yourself if you use another provider.
+3. Redeploy. The build (`npm run vercel-build`) runs migrations over the direct connection, seeds the sample accounts (set `SEED_SAMPLE_ACCOUNTS=false` to skip), then builds Next.js.
+
+Optional variables: any setting from `.env.example` (round timings, limits, `SIM_BOTS`). `.vercelignore` keeps your local `.env` out of uploads.
+
+When nobody has the game open, rounds pause. The first visitor resolves any round that ended in the meantime (bets placed in it settle normally) and a new round opens.
+
+To try Vercel mode locally: `LS_TRANSPORT=poll npx next build && npx next start`.
+
 ## How a round works
 
 ```
@@ -121,7 +147,7 @@ The right sidebar is on every page: betting status and phase timeline, your bets
 npm test     # needs PostgreSQL; uses the luckyspin_test database (TEST_DATABASE_URL to override)
 ```
 
-24 integration tests against a real PostgreSQL cover:
+27 integration tests against a real PostgreSQL cover:
 * the 10-second lock, including a lagging scheduler and direct SQL inserts;
 * idempotent replays, 20 concurrent identical submissions (one debit), and races on the same number;
 * concurrent bets that can never overdraw;
@@ -130,7 +156,8 @@ npm test     # needs PostgreSQL; uses the luckyspin_test database (TEST_DATABASE
 * forward-only, time-gated round transitions with a single result;
 * 9× settlement exactly once;
 * the full scheduler lifecycle, single-scheduler locking, and crash recovery;
-* HTTP auth, CSRF, the `405` on cancel, WebSocket auth and origin checks, and login rate limiting.
+* HTTP auth, CSRF, the `405` on cancel, WebSocket auth and origin checks, and login rate limiting;
+* serverless mode: 20 concurrent callers advancing rounds (one draw and one settlement per round), the Web Request adapter, database rate limits, and duplicate-free bot bets.
 
 ## Configuration
 
@@ -138,5 +165,5 @@ See `.env.example`. Notable settings: `ROUND_DURATION_MS`, `LOCK_WINDOW_MS`, `SP
 
 ## Deployment notes
 
-* Run a single app instance per database. The advisory lock refuses a second scheduler. Rate limiting and the WebSocket hub are in-memory. To scale out, move those to Redis or PostgreSQL `LISTEN/NOTIFY` and keep one scheduler leader.
+* Self-hosted: run a single app instance per database. The advisory lock refuses a second scheduler. Rate limiting and the WebSocket hub are in-memory. To scale out, move those to Redis or PostgreSQL `LISTEN/NOTIFY` and keep one scheduler leader.
 * Serve over HTTPS with `COOKIE_SECURE=true`, and set `TRUST_PROXY=true` behind a reverse proxy so rate limits see real client IPs.

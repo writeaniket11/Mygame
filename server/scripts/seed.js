@@ -12,7 +12,11 @@ export const SAMPLE_ACCOUNTS = [
 ];
 
 const config = loadConfig();
-const pool = createPool(config.databaseUrl, { max: 2 });
+if (!config.migrationUrl || /^(0|false|no|off)$/i.test(process.env.SEED_SAMPLE_ACCOUNTS ?? '')) {
+  console.log('[seed] skipped (no database configured or SEED_SAMPLE_ACCOUNTS=false)');
+  process.exit(0);
+}
+const pool = createPool(config.migrationUrl, { max: 2 });
 try {
   await migrate(pool, { log: { info: (m) => console.log(`[seed] ${m}`) } });
   for (const acct of SAMPLE_ACCOUNTS) {

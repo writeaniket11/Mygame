@@ -7,7 +7,9 @@ import { createPool } from './db/pool.js';
 import { migrate } from './db/migrate.js';
 import { RoundEngine } from './game/engine.js';
 import { BotManager } from './game/bots.js';
-import { createApi, loadSessionUser } from './http/api.js';
+import { createExpressApi } from './http/api.js';
+import { loadSessionUser } from './http/handlers.js';
+import { createMemoryLimiter } from './http/rateLimit.js';
 import { createRealtime } from './http/realtime.js';
 import { securityHeaders } from './http/security.js';
 import { purgeExpiredSessions } from './services/sessions.js';
@@ -33,7 +35,7 @@ export async function createBackend(config, { nextHandler = null, nextUpgrade = 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
   app.use(securityHeaders);
-  app.use('/api', createApi({ pool, config, engine, realtime, log: createLogger('api') }));
+  app.use('/api', createExpressApi({ pool, config, engine, realtime, log: createLogger('api'), limiter: createMemoryLimiter() }));
 
   // Server-side page guard: protected pages require a valid session.
   app.use(async (req, res, next) => {
@@ -42,7 +44,7 @@ export async function createBackend(config, { nextHandler = null, nextUpgrade = 
     const isAuthPage = matches(req.path, AUTH_PAGES);
     if (!needsAuth && !isAuthPage) return next();
     try {
-      const session = await loadSessionUser(pool, config, req);
+      const session = await loadSessionUser(pool, config, req.headers.cookie);
       if (req.path === '/') return res.redirect(302, session ? '/play' : '/login');
       if (needsAuth && !session) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
       if (isAuthPage && session) return res.redirect(302, '/play');

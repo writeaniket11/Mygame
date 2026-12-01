@@ -9,18 +9,15 @@
 // the single transition that is due, so the engine resumes correctly after
 // a restart. A Postgres advisory lock guarantees one scheduler per database.
 import { EventEmitter } from 'node:events';
-import { randomInt } from 'node:crypto';
 import { DbClock } from './clock.js';
-import {
-  createRound, declareResult, getActiveRound, getLastSettledRound, listSettledRounds,
-  lockRound, roundView, settleRound, startSpin,
-} from './rounds.js';
+import { advanceOnce, secureRng } from './advance.js';
+import { getActiveRound, listSettledRounds, roundView } from './rounds.js';
 import { createLogger } from '../lib/logger.js';
 
 const SCHEDULER_LOCK_KEY = 727200;
 
 export class RoundEngine extends EventEmitter {
-  constructor({ pool, config, log = createLogger('engine'), rng = (n) => randomInt(0, n) }) {
+  constructor({ pool, config, log = createLogger('engine'), rng = secureRng }) {
     super();
     this.pool = pool;
     this.config = config;
@@ -95,68 +92,18 @@ export class RoundEngine extends EventEmitter {
 
   // Performs at most one due transition; returns ms until the next check.
   async step() {
-    const now = this.now();
-    const round = await getActiveRound(this.pool);
-
-    if (!round) {
-      const last = this.recent[0] ?? (await getLastSettledRound(this.pool));
-      if (last?.settled_at) {
-        const wait = last.settled_at.getTime() + this.game.resultDisplayMs - now;
-        if (wait > 5) return wait;
+    const { event, waitMs, round } = await advanceOnce(this.pool, this.game, { rng: this.rng, now: this.now() });
+    if (round) this.current = round;
+    if (event) {
+      const view = roundView(event.row);
+      this.log.info(`round #${event.row.id} ${event.type}${event.type === 'RESULT_DECLARED' ? ` (winning number ${event.row.winning_number})` : ''}`);
+      if (event.type === 'SETTLED') {
+        this.recent = [event.row, ...this.recent.filter((r) => r.id !== event.row.id)].slice(0, 30);
       }
-      const created = await createRound(this.pool, this.game);
-      if (!created) return 50;
-      this.current = created;
-      this.log.info(`round #${created.id} OPEN`);
-      this.emit('round', { type: 'OPEN', round: roundView(created) });
-      return created.betting_closes_at.getTime() - this.now();
+      this.emit('round', { type: event.type, round: view });
+      if (event.type === 'SETTLED') this.emit('settled', { round: view, results: event.results });
     }
-
-    this.current = round;
-    switch (round.status) {
-      case 'OPEN': {
-        const wait = round.betting_closes_at.getTime() - now;
-        if (wait > 0) return wait + 2;
-        const locked = await lockRound(this.pool, round.id);
-        if (!locked) return 20; // database clock not quite there yet
-        this.current = locked;
-        this.log.info(`round #${round.id} LOCKED (betting closed)`);
-        this.emit('round', { type: 'LOCKED', round: roundView(locked) });
-        return locked.ends_at.getTime() - this.now();
-      }
-      case 'LOCKED': {
-        const wait = round.ends_at.getTime() - now;
-        if (wait > 0) return wait + 2;
-        const winningNumber = this.rng(10);
-        const spinning = await startSpin(this.pool, round.id, winningNumber, this.game.spinDurationMs);
-        if (!spinning) return 20;
-        this.current = spinning;
-        this.log.info(`round #${round.id} SPINNING`);
-        this.emit('round', { type: 'SPINNING', round: roundView(spinning) });
-        return spinning.spin_ends_at.getTime() - this.now();
-      }
-      case 'SPINNING': {
-        const wait = round.spin_ends_at.getTime() - now;
-        if (wait > 0) return wait + 2;
-        const declared = await declareResult(this.pool, round.id);
-        if (!declared) return 20;
-        this.current = declared;
-        this.log.info(`round #${round.id} RESULT ${declared.winning_number}`);
-        this.emit('round', { type: 'RESULT_DECLARED', round: roundView(declared) });
-        return 0;
-      }
-      case 'RESULT_DECLARED': {
-        const { round: settled, results } = await settleRound(this.pool, round.id);
-        this.current = settled;
-        this.recent = [settled, ...this.recent.filter((r) => r.id !== settled.id)].slice(0, 30);
-        this.log.info(`round #${round.id} SETTLED (${settled.total_players} players, ${settled.total_wagered} pts)`);
-        this.emit('round', { type: 'SETTLED', round: roundView(settled) });
-        this.emit('settled', { round: roundView(settled), results });
-        return this.game.resultDisplayMs;
-      }
-      default:
-        return 1_000;
-    }
+    return waitMs;
   }
 
   snapshot() {

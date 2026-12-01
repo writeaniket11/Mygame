@@ -1,0 +1,10 @@
+# Never upload local secrets or local-only settings
+.env
+.env.*
+!.env.example
+node_modules
+.next
+tests
+test-results
+playwright-report
+docker-compose.yml

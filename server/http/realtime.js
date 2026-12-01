@@ -5,10 +5,9 @@
 import { WebSocketServer } from 'ws';
 import { createLogger } from '../lib/logger.js';
 import { SESSION_COOKIE, parseCookies, resolveSession } from '../services/sessions.js';
-import { getUser, userView } from '../services/users.js';
 import { listRoundBetsForUser } from '../game/bets.js';
-import { getRoundPool, listRoundsWithUser } from '../game/rounds.js';
-import { publicGameConfig } from './api.js';
+import { getRoundPool } from '../game/rounds.js';
+import { buildSnapshot as buildDbSnapshot } from '../game/snapshot.js';
 
 const MAX_SOCKETS_PER_USER = 8;
 
@@ -29,25 +28,7 @@ export function createRealtime({ pool, config, engine, log = createLogger('ws') 
     for (const ws of set) send(ws, msg);
   };
 
-  async function buildSnapshot(userId) {
-    const { round, recent } = engine.snapshot();
-    const [user, roundBets, history, poolStats] = await Promise.all([
-      getUser(pool, userId),
-      round ? listRoundBetsForUser(pool, userId, round.id) : [],
-      listRoundsWithUser(pool, userId, { limit: 8 }),
-      round ? getRoundPool(pool, round.id) : null,
-    ]);
-    return {
-      type: 'hello',
-      serverNow: engine.now(),
-      config: publicGameConfig(config.game),
-      round,
-      recent,
-      history,
-      me: { ...userView(user), roundBets },
-      pool: poolStats,
-    };
-  }
+  const buildSnapshot = (userId) => buildDbSnapshot(pool, config, userId);
 
   function reject(socket, code, text) {
     socket.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
