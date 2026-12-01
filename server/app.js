@@ -14,15 +14,18 @@ import { createRealtime } from './http/realtime.js';
 import { securityHeaders } from './http/security.js';
 import { purgeExpiredSessions } from './services/sessions.js';
 import { createLogger } from './lib/logger.js';
+import { ensureAdminFromEnv } from './admin/service.js';
 
 const PROTECTED_PAGES = ['/play', '/bets', '/history', '/points', '/rules', '/profile'];
 const AUTH_PAGES = ['/login', '/register'];
+const isAdminPage = (p) => (p === '/admin' || p.startsWith('/admin/')) && p !== '/admin/login';
 const matches = (pathname, list) => list.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 export async function createBackend(config, { nextHandler = null, nextUpgrade = null, startEngine = true } = {}) {
   const log = createLogger('server');
   const pool = createPool(config.databaseUrl);
   await migrate(pool, { log: { info: (m) => log.info(m) } });
+  await ensureAdminFromEnv(pool, config, log);
 
   const engine = new RoundEngine({ pool, config });
   const realtime = createRealtime({ pool, config, engine });
@@ -42,9 +45,14 @@ export async function createBackend(config, { nextHandler = null, nextUpgrade = 
     if (req.method !== 'GET' || req.path.startsWith('/_next') || req.path.includes('.')) return next();
     const needsAuth = req.path === '/' || matches(req.path, PROTECTED_PAGES);
     const isAuthPage = matches(req.path, AUTH_PAGES);
-    if (!needsAuth && !isAuthPage) return next();
+    const adminPage = isAdminPage(req.path);
+    if (!needsAuth && !isAuthPage && !adminPage && req.path !== '/admin/login') return next();
     try {
       const session = await loadSessionUser(pool, config, req.headers.cookie);
+      const isAdmin = Boolean(session?.user.is_admin);
+      if (adminPage && !isAdmin) return res.redirect(302, `/admin/login?next=${encodeURIComponent(req.originalUrl)}`);
+      if (req.path === '/admin/login' && isAdmin) return res.redirect(302, '/admin');
+      if (isAdmin && (needsAuth || isAuthPage)) return res.redirect(302, '/admin');
       if (req.path === '/') return res.redirect(302, session ? '/play' : '/login');
       if (needsAuth && !session) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
       if (isAuthPage && session) return res.redirect(302, '/play');

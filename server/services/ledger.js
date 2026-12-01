@@ -3,13 +3,15 @@ import { transactionId } from '../lib/ids.js';
 // Insert a ledger entry. The database trigger applies it to users.balance
 // atomically and fills balance_after; an overdraft violates the balance
 // CHECK and aborts the surrounding transaction.
-export async function postLedgerEntry(client, { userId, type, amount, roundId = null, ticketId = null, betId = null, memo = null, txnId }) {
-  const prefix = { GRANT: 'GRT', BET_DEBIT: 'BET', WIN_CREDIT: 'WIN', REFILL: 'RFL' }[type];
+export async function postLedgerEntry(client, {
+  userId, type, amount, roundId = null, ticketId = null, betId = null, memo = null, txnId, actorId = null, idempotencyKey = null,
+}) {
+  const prefix = { GRANT: 'GRT', BET_DEBIT: 'BET', WIN_CREDIT: 'WIN', REFILL: 'RFL', ADMIN_ADJUST: 'ADJ' }[type];
   const { rows } = await client.query(
-    `INSERT INTO ledger_entries (transaction_id, user_id, type, amount, balance_after, round_id, ticket_id, bet_id, memo)
-     VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8)
-     RETURNING id, transaction_id, user_id, type, amount, balance_after, round_id, ticket_id, bet_id, memo, created_at`,
-    [txnId ?? transactionId(prefix), userId, type, amount, roundId, ticketId, betId, memo],
+    `INSERT INTO ledger_entries (transaction_id, user_id, type, amount, balance_after, round_id, ticket_id, bet_id, memo, actor_id, idempotency_key)
+     VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10)
+     RETURNING id, transaction_id, user_id, type, amount, balance_after, round_id, ticket_id, bet_id, memo, actor_id, created_at`,
+    [txnId ?? transactionId(prefix), userId, type, amount, roundId, ticketId, betId, memo, actorId, idempotencyKey],
   );
   return rows[0];
 }

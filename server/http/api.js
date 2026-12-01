@@ -12,6 +12,7 @@ export function createExpressApi({ pool, config, engine, realtime, log, limiter 
       },
       onBalance: (userId, balance) => realtime.sendBalance(userId, balance),
       onLogout: (tokenHash) => realtime.closeSession(tokenHash),
+      onUserSuspended: (userId) => realtime.closeUser(userId),
       health: () => ({ round: engine.snapshot().round?.id ?? null, serverNow: engine.now(), mode: 'server' }),
     },
   });

@@ -38,6 +38,13 @@ services:
         value: "6"
       - key: SEED_SAMPLE_ACCOUNTS
         value: "true"
+      # Admin panel (/admin): the admin account is created at startup.
+      # ADMIN_PASSWORD is a secret – enter it in the Render dashboard
+      # (Environment tab), 12+ characters. It is never stored in this repo.
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
 
 databases:
   - name: luckyspin-db

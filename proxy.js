@@ -11,8 +11,9 @@ export function proxy(request) {
   if (pathname === '/') {
     return NextResponse.redirect(new URL(hasSession ? '/play' : '/login', request.url));
   }
+  if (pathname === '/admin/login') return NextResponse.next();
   if (!hasSession) {
-    const url = new URL('/login', request.url);
+    const url = new URL(pathname.startsWith('/admin') ? '/admin/login' : '/login', request.url);
     url.searchParams.set('next', pathname + search);
     return NextResponse.redirect(url);
   }
@@ -20,5 +21,5 @@ export function proxy(request) {
 }
 
 export const config = {
-  matcher: ['/', '/play/:path*', '/bets/:path*', '/history/:path*', '/points/:path*', '/rules/:path*', '/profile/:path*'],
+  matcher: ['/', '/admin', '/admin/:path*', '/play/:path*', '/bets/:path*', '/history/:path*', '/points/:path*', '/rules/:path*', '/profile/:path*'],
 };

@@ -133,10 +133,11 @@ export async function placeBet({ pool, config, log }, { userId, ip = null, body 
       }
 
       const { rows: [user] } = await client.query(
-        'SELECT id, balance FROM users WHERE id = $1 FOR UPDATE',
+        'SELECT id, balance, is_admin, disabled_at FROM users WHERE id = $1 FOR UPDATE',
         [userId],
       );
       if (!user) throw new AppError('UNAUTHORIZED', 'Please sign in again.', 401);
+      if (user.is_admin || user.disabled_at) throw new AppError('ACCOUNT_CANNOT_BET', 'This account cannot place bets.', 403);
 
       // A concurrent request with the same key may have committed while we
       // waited for the user lock.

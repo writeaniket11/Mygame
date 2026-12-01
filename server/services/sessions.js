@@ -16,16 +16,18 @@ export async function createSession(pool, userId, { ttlMs, ip, userAgent }) {
 
 // Returns { userId, tokenHash } for a valid, unexpired session, else null.
 // Sliding expiry: last_seen_at / expires_at refresh at most once a minute.
-export async function resolveSession(pool, token, { ttlMs } = {}) {
+export async function resolveSession(pool, token, { ttlMs, adminTtlMs } = {}) {
   if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
   const tokenHash = hashToken(token);
   const { rows } = await pool.query(
-    `SELECT s.user_id, s.expires_at, s.last_seen_at FROM sessions s
-     WHERE s.token_hash = $1 AND s.expires_at > clock_timestamp()`,
+    `SELECT s.user_id, s.expires_at, s.last_seen_at, u.is_admin FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = $1 AND s.expires_at > clock_timestamp() AND u.disabled_at IS NULL`,
     [tokenHash],
   );
   const row = rows[0];
   if (!row) return null;
+  if (row.is_admin && adminTtlMs) ttlMs = adminTtlMs;
   if (ttlMs && Date.now() - row.last_seen_at.getTime() > 60_000) {
     pool.query(
       `UPDATE sessions SET last_seen_at = clock_timestamp(), expires_at = clock_timestamp() + $2 * interval '1 millisecond'
@@ -39,6 +41,10 @@ export async function resolveSession(pool, token, { ttlMs } = {}) {
 export async function destroySession(pool, token) {
   if (typeof token !== 'string') return;
   await pool.query('DELETE FROM sessions WHERE token_hash = $1', [hashToken(token)]);
+}
+
+export async function destroyUserSessions(pool, userId) {
+  await pool.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
 }
 
 export async function purgeExpiredSessions(pool) {

@@ -14,6 +14,8 @@ export function fromDbError(err) {
   switch (err.code) {
     case 'LS031':
       return new AppError('BETTING_CLOSED', 'Betting Closed – Please wait for the next round.', 409);
+    case 'LS035':
+      return new AppError('ACCOUNT_CANNOT_BET', 'This account cannot place bets.', 403);
     case 'LS030':
       return new AppError('ROUND_NOT_FOUND', 'That round does not exist.', 404);
     case 'LS033':

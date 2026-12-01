@@ -3,6 +3,7 @@ import { loadConfig } from '../config.js';
 import { createPool } from '../db/pool.js';
 import { migrate } from '../db/migrate.js';
 import { createUser } from '../services/users.js';
+import { ensureAdminFromEnv } from '../admin/service.js';
 
 export const SAMPLE_ACCOUNTS = [
   { username: 'demo', displayName: 'Demo Player', password: 'demo1234', startingPoints: 10_000 },
@@ -28,6 +29,7 @@ try {
       else throw err;
     }
   }
+  await ensureAdminFromEnv(pool, config, { info: (m) => console.log(`[seed] ${m}`), error: (m) => console.error(`[seed] ${m}`) });
   console.log('[seed] done. Simulated bot players are created automatically when the server starts (SIM_BOTS).');
 } catch (err) {
   console.error(`[seed] ${err.message}`);

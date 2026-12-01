@@ -164,6 +164,10 @@ export function createRealtime({ pool, config, engine, log = createLogger('ws') 
     }
   }
 
+  function closeUser(userId) {
+    for (const ws of byUser.get(userId) ?? []) ws.close(4001, 'account suspended');
+  }
+
   function close() {
     clearInterval(heartbeat);
     clearTimeout(poolTimer);
@@ -171,5 +175,5 @@ export function createRealtime({ pool, config, engine, log = createLogger('ws') 
     wss.close();
   }
 
-  return { handleUpgrade, buildSnapshot, poolChanged, sendRoundBets, sendBalance, closeSession, close, wss };
+  return { handleUpgrade, buildSnapshot, poolChanged, sendRoundBets, sendBalance, closeSession, closeUser, close, wss };
 }

@@ -71,6 +71,11 @@ export function loadConfig(overrides = {}) {
     trustProxy: bool('TRUST_PROXY', false),
     cookieSecure: bool('COOKIE_SECURE', process.env.NODE_ENV === 'production'),
     sessionTtlMs: int('SESSION_TTL_HOURS', 168, { min: 1 }) * 3_600_000,
+    adminSessionTtlMs: int('ADMIN_SESSION_TTL_HOURS', 12, { min: 1 }) * 3_600_000,
+    // The admin account is created/updated at startup from these variables.
+    // Set ADMIN_PASSWORD as a secret in your host's dashboard, never in code.
+    adminUsername: str('ADMIN_USERNAME', 'admin'),
+    adminPassword: process.env.ADMIN_PASSWORD ?? '',
     startingPoints: int('STARTING_POINTS', 10_000, { min: 0 }),
     refillPoints: int('REFILL_POINTS', 5_000, { min: 0 }),
     refillCooldownMs: int('REFILL_COOLDOWN_MS', 3_600_000, { min: 0 }),

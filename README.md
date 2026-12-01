@@ -37,6 +37,34 @@ Migrations also run automatically when the server starts.
 
 The login page has one-click buttons for these. New accounts can be registered at `/register` and start with 10,000 points. Six **simulated players** (bots, `SIM_BOTS`) bet through the same service as everyone else so the table feels alive; bots cannot sign in.
 
+## Admin panel
+
+Open **`/admin`** (for example `https://your-site.onrender.com/admin`). The admin account is created when the server starts, from two environment variables:
+
+| Variable | Value |
+|---|---|
+| `ADMIN_USERNAME` | defaults to `admin` |
+| `ADMIN_PASSWORD` | **required**, 12+ characters. Set it as a secret in your hosting dashboard (Render: service → Environment); never commit it. |
+
+Without `ADMIN_PASSWORD` there is no admin account. Changing the variable and restarting updates the password and signs out existing admin sessions. Admin sessions last 12 hours (`ADMIN_SESSION_TTL_HOURS`).
+
+| Page | What it shows / does |
+|---|---|
+| **Live Monitor** | Current round and countdown; points in play, bets and players (real vs simulated); a per-number bar chart and table of points, share, bets and players; the highest-bet number; what each number would pay out and the house result if it wins; a live feed of the latest bets; the previous round's result. Refreshes every 1.5 s. |
+| **Reports** | Today / yesterday / 7 / 30 / 90 days or a custom range. Rounds, bets, players, points wagered, paid out, house net, payout ratio; most-bet number and most frequent winning number; per-number breakdown (wagered, share, bets, players, times won, paid); daily table; top players. **Export CSV.** |
+| **Rounds** | Every round with result, participation, totals and most-bet number. Round detail shows the per-number chart and every bet with its transaction ID. |
+| **Players** | Search and filter (real, simulated, suspended). Player detail: balance, stats, bets and ledger. **Adjust points** (add/remove with a required reason) and **suspend / reactivate**. |
+| **Audit Log** | Every sign-in, bet, rejection, round transition and admin action, filterable by action. Includes a **Verify points ledger** button. |
+
+Every view can include or exclude simulated players.
+
+Safeguards:
+* Admin and player accounts are separate. Admins sign in only at `/admin/login`, cannot use player pages or place bets (also blocked in the database), and players get `403` on every admin API.
+* Point adjustments are ordinary ledger entries (`ADMIN_ADJUST`). Each records the acting admin, a reason and a transaction ID, can't be submitted twice (idempotent), and can never overdraw a balance.
+* Suspending a player signs them out everywhere and blocks sign-in and betting. Bets already placed still settle.
+* Admins cannot change round results or edit/cancel submitted bets. The database forbids that for everyone.
+* Admin sign-in is rate-limited (5 attempts per 15 minutes per IP).
+
 ## Deploying to Render (full real-time version)
 
 `render.yaml` is a Render Blueprint that runs the long-running server: real WebSockets and the always-on round scheduler, plus a free Render Postgres database.
@@ -163,7 +191,7 @@ The right sidebar is on every page: betting status and phase timeline, your bets
 npm test     # needs PostgreSQL; uses the luckyspin_test database (TEST_DATABASE_URL to override)
 ```
 
-27 integration tests against a real PostgreSQL cover:
+32 integration tests against a real PostgreSQL cover:
 * the 10-second lock, including a lagging scheduler and direct SQL inserts;
 * idempotent replays, 20 concurrent identical submissions (one debit), and races on the same number;
 * concurrent bets that can never overdraw;
@@ -173,6 +201,7 @@ npm test     # needs PostgreSQL; uses the luckyspin_test database (TEST_DATABASE
 * 9× settlement exactly once;
 * the full scheduler lifecycle, standby takeover by a second scheduler, and crash recovery;
 * HTTP auth, CSRF, the `405` on cancel, WebSocket auth and origin checks, and login rate limiting;
+* the admin panel: role separation, admin bootstrap and password rotation, live per-number totals and exposure, reports, audited idempotent point adjustments, suspension;
 * serverless mode: 20 concurrent callers advancing rounds (one draw and one settlement per round), the Web Request adapter, database rate limits, and duplicate-free bot bets.
 
 ## Configuration

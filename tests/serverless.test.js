@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { TEST_DB, freshDb, makeUser, sleep, testConfig } from './helpers.js';
 import { advanceDue, advanceOnce } from '../server/game/advance.js';
-import { planBotBet, runDueBotBets } from '../server/game/bots.js';
+import { ensureBots, planBotBet, runDueBotBets } from '../server/game/bots.js';
 import { verifyLedger } from '../server/services/ledger.js';
 
 let pool;
@@ -57,8 +57,12 @@ test('bot bets are deterministic per round and never duplicated by concurrent in
   const runs = await Promise.allSettled(Array.from({ length: 6 }, () => runDueBotBets(pool, config, round, farFuture)));
   assert.ok(runs.every((r) => r.status === 'fulfilled'));
   const { rows } = await pool.query(
-    `SELECT user_id, count(*)::int AS n FROM bet_tickets WHERE round_id = $1 GROUP BY user_id`, [round.id]);
-  assert.ok(rows.length >= 1, 'some bots bet');
+    `SELECT user_id, count(*)::int AS n FROM bet_tickets WHERE round_id = $1 GROUP BY user_id ORDER BY user_id`, [round.id]);
+  // Each bot sits out ~25% of rounds by design, so compute exactly which bots
+  // should have bet in this round rather than assuming "at least one".
+  const bots = await ensureBots(pool, config.simBots);
+  const expected = bots.filter((b) => planBotBet(round, b.id, config.game)).map((b) => b.id).sort((a, b) => a - b);
+  assert.deepEqual(rows.map((r) => r.user_id), expected, 'exactly the bots with a plan this round placed a bet');
   assert.ok(rows.every((r) => r.n === 1), 'each bot has at most one ticket per round');
   assert.equal((await verifyLedger(pool)).ok, true);
 });

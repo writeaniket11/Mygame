@@ -11,6 +11,8 @@ export function userView(row) {
     displayName: row.display_name,
     balance: row.balance,
     isBot: row.is_bot,
+    isAdmin: Boolean(row.is_admin),
+    disabledAt: row.disabled_at ? row.disabled_at.getTime() : null,
     createdAt: row.created_at.getTime(),
     lastRefillAt: row.last_refill_at ? row.last_refill_at.getTime() : null,
   };
