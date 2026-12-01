@@ -54,13 +54,14 @@ test('admin account is created from ADMIN_PASSWORD and roles are kept apart', as
   assert.equal(playerAtAdmin.status, 401);
 
   const admin = await login('/admin/login', 'boss', ADMIN_PASSWORD);
+  assert.ok(await login('/admin/login', ' Boss ', `${ADMIN_PASSWORD} `), 'tolerates case and stray spaces from phone keyboards');
   const player = await login('/auth/login', 'alice', 'password123');
   assert.equal((await call('GET', '/admin/live')).status, 401);
   assert.equal((await call('GET', '/admin/live', { cookie: player })).status, 403);
   assert.equal((await call('GET', '/admin/live', { cookie: admin })).status, 200);
   assert.equal((await call('GET', '/game/state', { cookie: admin })).status, 403, 'admins cannot play');
   const { rows } = await pool.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'ADMIN_LOGIN'`);
-  assert.equal(rows[0].n, 1);
+  assert.equal(rows[0].n, 2);
 });
 
 test('rotating ADMIN_PASSWORD updates the login and signs out admin sessions', async () => {

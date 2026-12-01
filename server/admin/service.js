@@ -12,8 +12,9 @@ const MIN_ADMIN_PASSWORD = 12;
 // its password (signing out existing admin sessions) when the variable
 // changes. Without ADMIN_PASSWORD no admin account exists.
 export async function ensureAdminFromEnv(pool, config, log = console) {
-  const username = config.adminUsername;
-  const password = config.adminPassword;
+  const username = (config.adminUsername || '').trim();
+  // tolerate a stray space/newline pasted into the hosting dashboard
+  const password = (config.adminPassword || '').trim();
   if (!password) {
     log.info?.('admin panel disabled: set ADMIN_PASSWORD to create the admin account');
     return null;

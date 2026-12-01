@@ -89,8 +89,14 @@ export function createApiHandler({ pool, config, log, limiter, hooks = {} }) {
 
   // Shared credential check for player and admin sign-in.
   async function checkCredentials(req, { forAdmin }) {
-    const { username, password } = req.body ?? {};
-    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password || password.length > 200) {
+    let { username, password } = req.body ?? {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      throw new AppError('INVALID_CREDENTIALS', 'Enter your username and password.', 400);
+    }
+    // phones often add a space after a word or a pasted value
+    username = username.trim();
+    if (forAdmin) password = password.trim();
+    if (!username || !password || password.length > 200) {
       throw new AppError('INVALID_CREDENTIALS', 'Enter your username and password.', 400);
     }
     const { rows: [user] } = await pool.query('SELECT * FROM users WHERE lower(username) = lower($1)', [username.slice(0, 40)]);

@@ -948,6 +948,9 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   outline: none;
 }
 .auth-form input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(245, 197, 66, 0.15); }
+.password-field { position: relative; display: block; }
+.password-field input { width: 100%; padding-right: 46px; }
+.password-field .icon-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; }
 .auth-switch { margin: 0; font-size: 13.5px; color: var(--muted); text-align: center; }
 .demo-accounts { margin-top: 4px; padding-top: 14px; border-top: 1px dashed var(--line-2); }
 .demo-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }

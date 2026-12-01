@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { LogIn, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, LogIn, UserPlus } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { api } from '@/lib/api';
 import { NUMBER_COLORS } from '@/lib/numbers';
@@ -25,6 +25,7 @@ export default function AuthForm({ mode }) {
   const [form, setForm] = useState({ username: '', password: '', displayName: '' });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
 
   const submit = async (e, override) => {
     e?.preventDefault();
@@ -36,7 +37,7 @@ export default function AuthForm({ mode }) {
       await api(isLogin ? '/auth/login' : '/auth/register', {
         method: 'POST',
         redirectOn401: false,
-        body: isLogin ? { username: body.username, password: body.password } : body,
+        body: isLogin ? { username: body.username.trim(), password: body.password } : { ...body, username: body.username.trim() },
       });
       window.location.assign(safeNext(params.get('next')));
     } catch (err) {
@@ -59,7 +60,7 @@ export default function AuthForm({ mode }) {
       <form onSubmit={submit} className="auth-form" noValidate>
         <label>
           <span>Username</span>
-          <input autoComplete="username" value={form.username} onChange={set('username')} required minLength={3} maxLength={24} />
+          <input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={form.username} onChange={set('username')} required minLength={3} maxLength={24} />
         </label>
         {!isLogin && (
           <label>
@@ -69,8 +70,13 @@ export default function AuthForm({ mode }) {
         )}
         <label>
           <span>Password</span>
-          <input type="password" autoComplete={isLogin ? 'current-password' : 'new-password'} value={form.password}
-            onChange={set('password')} required minLength={isLogin ? 1 : 8} />
+          <span className="password-field">
+            <input type={show ? 'text' : 'password'} autoComplete={isLogin ? 'current-password' : 'new-password'} autoCapitalize="none" autoCorrect="off"
+              spellCheck={false} value={form.password} onChange={set('password')} required minLength={isLogin ? 1 : 8} />
+            <button type="button" className="icon-btn" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}>
+              {show ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </span>
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}
         <button type="submit" className="btn btn-gold btn-xl" disabled={busy}>
