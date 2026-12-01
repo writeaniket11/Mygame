@@ -1,0 +1,49 @@
+# Render Blueprint – deploys LuckySpin as the long-running server
+# (server/index.js): real WebSockets and the always-on round scheduler,
+# backed by a free Render Postgres database.
+#
+# Deploy: Render dashboard -> New -> Blueprint -> select this repository.
+#
+# Free-plan notes: the web service sleeps after ~15 minutes without traffic
+# (the next visit wakes it in about a minute and the scheduler resumes any
+# interrupted round), and free Postgres databases expire 30 days after
+# creation. To use another region, change both "region" values below
+# (oregon, ohio, virginia, frankfurt or singapore) before creating the
+# Blueprint – the service and database must be in the same region.
+
+services:
+  - type: web
+    name: luckyspin
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci && npm run build
+    # seed.js applies migrations and creates the sample accounts (idempotent)
+    startCommand: node server/scripts/seed.js && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: luckyspin-db
+          property: connectionString
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SIM_BOTS
+        value: "6"
+      - key: SEED_SAMPLE_ACCOUNTS
+        value: "true"
+
+databases:
+  - name: luckyspin-db
+    plan: free
+    region: oregon
+    databaseName: luckyspin
+    user: luckyspin
+    postgresMajorVersion: "16"
+    ipAllowList: [] # internal connections only

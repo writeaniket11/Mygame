@@ -7,7 +7,8 @@
 //
 // Each step reads the authoritative state from the database and performs
 // the single transition that is due, so the engine resumes correctly after
-// a restart. A Postgres advisory lock guarantees one scheduler per database.
+// a restart. A Postgres advisory lock guarantees one active scheduler per
+// database; extra instances wait on standby.
 import { EventEmitter } from 'node:events';
 import { DbClock } from './clock.js';
 import { advanceOnce, secureRng } from './advance.js';
@@ -32,15 +33,54 @@ export class RoundEngine extends EventEmitter {
     this.timer = null;
   }
 
-  async start() {
+  // Takes the single-scheduler lock and starts scheduling. If another
+  // instance holds the lock (e.g. the old instance during a zero-downtime
+  // redeploy), this one stands by and takes over as soon as the lock frees,
+  // while the rest of the server keeps serving requests.
+  async start({ standbyRetryMs = 2_000 } = {}) {
+    this.stopped = false;
     await this.clock.sync();
-    this.lockClient = await this.pool.connect();
-    const { rows } = await this.lockClient.query('SELECT pg_try_advisory_lock($1) AS ok', [SCHEDULER_LOCK_KEY]);
-    if (!rows[0].ok) {
-      this.lockClient.release();
-      this.lockClient = null;
-      throw new Error('Another LuckySpin round scheduler is already running against this database.');
+    if (await this.tryAcquireLock()) return this.begin();
+    this.standby = true;
+    this.log.warn('another scheduler holds the lock – standing by to take over');
+    const retry = async () => {
+      if (this.stopped) return;
+      try {
+        if (await this.tryAcquireLock()) {
+          this.standby = false;
+          this.log.info('scheduler lock acquired – taking over');
+          await this.begin();
+          return;
+        }
+      } catch (err) {
+        this.log.warn(`scheduler lock check failed: ${err.message}`);
+      }
+      this.standbyTimer = setTimeout(retry, standbyRetryMs);
+      this.standbyTimer.unref?.();
+    };
+    this.standbyTimer = setTimeout(retry, standbyRetryMs);
+    this.standbyTimer.unref?.();
+  }
+
+  async tryAcquireLock() {
+    const client = await this.pool.connect();
+    let ok = false;
+    try {
+      const { rows } = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [SCHEDULER_LOCK_KEY]);
+      ok = rows[0].ok;
+    } finally {
+      if (ok) {
+        this.lockClient = client;
+        client.on('error', (err) => this.log.error(`scheduler lock connection error: ${err.message}`));
+      } else {
+        client.release();
+      }
     }
+    return ok;
+  }
+
+  async begin() {
+    if (this.stopped) return;
     this.recent = await listSettledRounds(this.pool, { limit: 30 });
     this.current = (await getActiveRound(this.pool)) ?? this.recent[0] ?? null;
     this.running = true;
@@ -53,8 +93,10 @@ export class RoundEngine extends EventEmitter {
   }
 
   async stop() {
+    this.stopped = true;
     this.running = false;
     clearTimeout(this.timer);
+    clearTimeout(this.standbyTimer);
     clearInterval(this.clockTimer);
     // let an in-flight step finish so we never abandon a half-applied transition
     for (let i = 0; this.busy && i < 100; i++) await new Promise((r) => setTimeout(r, 20));

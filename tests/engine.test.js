@@ -53,9 +53,21 @@ test('scheduler runs OPEN -> LOCKED -> SPINNING -> RESULT_DECLARED -> SETTLED ->
     assert.ok(next.round.startsAt >= round.settledAt + 200 - 5, 'result display pause before the next round');
     assert.equal((await verifyLedger(pool)).ok, true);
 
-    // a second scheduler on the same database is refused
+    // a second scheduler on the same database stands by instead of running
     const other = new RoundEngine({ pool, config, log: silent });
-    await assert.rejects(other.start(), /already running/);
+    const otherEvents = [];
+    other.on('round', (e) => otherEvents.push(e.type));
+    await other.start({ standbyRetryMs: 100 });
+    assert.equal(other.standby, true);
+    await sleep(400);
+    assert.deepEqual(otherEvents, [], 'standby instance must not drive rounds');
+
+    // ...and takes over once the active one stops (zero-downtime redeploy)
+    await engine.stop();
+    await waitFor(other, () => true, 5_000);
+    assert.equal(other.standby, false);
+    assert.equal(other.running, true);
+    await other.stop();
   } finally {
     await engine.stop();
     await pool.end();

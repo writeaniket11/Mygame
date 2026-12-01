@@ -37,6 +37,22 @@ Migrations also run automatically when the server starts.
 
 The login page has one-click buttons for these. New accounts can be registered at `/register` and start with 10,000 points. Six **simulated players** (bots, `SIM_BOTS`) bet through the same service as everyone else so the table feels alive; bots cannot sign in.
 
+## Deploying to Render (full real-time version)
+
+`render.yaml` is a Render Blueprint that runs the long-running server: real WebSockets and the always-on round scheduler, plus a free Render Postgres database.
+
+1. Push the repository to GitHub (the Blueprint is read from the branch you pick).
+2. In the Render dashboard choose **New → Blueprint**, connect GitHub if asked, and select this repository and branch.
+3. Click **Apply**. Render creates the `luckyspin-db` database and the `luckyspin` web service, builds with `npm ci && npm run build`, and starts with `node server/scripts/seed.js && npm start`. Migrations and the sample accounts are applied on every start; both steps are idempotent.
+4. Open the service URL (`https://luckyspin-xxxx.onrender.com`) and sign in with a sample account.
+
+Free-plan behaviour:
+* The service sleeps after about 15 minutes without traffic. The next visit wakes it in roughly a minute, and the scheduler resumes and settles any round that was interrupted.
+* Free Postgres databases expire 30 days after creation.
+* To change region, edit both `region:` values in `render.yaml` before applying. The service and database must be in the same region.
+
+Redeploys are zero-downtime. The new instance starts while the old one is still running, waits on standby for the scheduler lock, and takes over about 100 ms after the old instance shuts down.
+
 ## Deploying to Vercel
 
 The app runs in two modes from the same code:
@@ -155,7 +171,7 @@ npm test     # needs PostgreSQL; uses the luckyspin_test database (TEST_DATABASE
 * immutability of bets, ledger and audit log;
 * forward-only, time-gated round transitions with a single result;
 * 9× settlement exactly once;
-* the full scheduler lifecycle, single-scheduler locking, and crash recovery;
+* the full scheduler lifecycle, standby takeover by a second scheduler, and crash recovery;
 * HTTP auth, CSRF, the `405` on cancel, WebSocket auth and origin checks, and login rate limiting;
 * serverless mode: 20 concurrent callers advancing rounds (one draw and one settlement per round), the Web Request adapter, database rate limits, and duplicate-free bot bets.
 
@@ -165,5 +181,5 @@ See `.env.example`. Notable settings: `ROUND_DURATION_MS`, `LOCK_WINDOW_MS`, `SP
 
 ## Deployment notes
 
-* Self-hosted: run a single app instance per database. The advisory lock refuses a second scheduler. Rate limiting and the WebSocket hub are in-memory. To scale out, move those to Redis or PostgreSQL `LISTEN/NOTIFY` and keep one scheduler leader.
+* Self-hosted: one scheduler runs per database (advisory lock). Extra instances wait on standby and take over when the active one stops. WebSocket clients only receive round events from the instance running the scheduler, so serve traffic from one instance at a time. Rate limiting and the WebSocket hub are in-memory. To scale out, move those to Redis or PostgreSQL `LISTEN/NOTIFY` and keep one scheduler leader.
 * Serve over HTTPS with `COOKIE_SECURE=true`, and set `TRUST_PROXY=true` behind a reverse proxy so rate limits see real client IPs.
